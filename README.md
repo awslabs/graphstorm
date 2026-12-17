@@ -38,11 +38,11 @@ You can install and use GraphStorm locally using pip:
 ```bash
 # If running on CPU use
 pip install torch==2.3.0 --index-url https://download.pytorch.org/whl/cpu
-pip install dgl==2.3.0 -f https://data.dgl.ai/wheels/torch-2.3/repo.html
+pip install dgl==2.3.0
 
 # Or, to run on GPU use
 pip install torch==2.3.0 --index-url https://download.pytorch.org/whl/cu121
-pip install dgl==2.3.0+cu121 -f https://data.dgl.ai/wheels/torch-2.3/cu121/repo.html
+pip install dgl==2.3.0+cu121
 
 pip install graphstorm
 ```
