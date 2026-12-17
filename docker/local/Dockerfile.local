@@ -68,7 +68,7 @@ RUN pip install \
 
 RUN TORCH_MAJOR_MINOR=$(echo $TORCH_VERSION | cut -c1-3) && \
     pip install \
-    dgl==${DGL_VERSION} -f https://data.dgl.ai/wheels/torch-${TORCH_MAJOR_MINOR}/repo.html \
+    dgl==${DGL_VERSION} \
     ogb==${OGB_VERSION} \
     torchdata==0.9.0 \
     transformers==${TRANSFORMERS_VERSION} \
@@ -80,7 +80,6 @@ FROM base as base-gpu
 RUN TORCH_MAJOR_MINOR=$(echo $TORCH_VERSION | cut -c1-3) && \
     pip install \
     dgl==${DGL_VERSION}+cu${DGL_CUDA_VERSION} \
-    -f https://data.dgl.ai/wheels/torch-${TORCH_MAJOR_MINOR}/cu${DGL_CUDA_VERSION}/repo.html \
     ogb==${OGB_VERSION} \
     torch==${TORCH_VERSION} \
     torchdata==0.9.0 \
