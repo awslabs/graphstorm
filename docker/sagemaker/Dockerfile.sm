@@ -9,13 +9,13 @@ FROM ${SOURCE:-763104351884.dkr.ecr.us-east-1.amazonaws.com/pytorch-training:2.3
 ENV dev_type=GPU
 ARG DGL_VERSION
 # Install DGL GPU version
-RUN pip3 install dgl==${DGL_VERSION}+cu121 -f https://data.dgl.ai/wheels/torch-2.3/cu121/repo.html && rm -rf /root/.cache
+RUN pip3 install dgl && rm -rf /root/.cache
 
 FROM ${SOURCE:-763104351884.dkr.ecr.us-east-1.amazonaws.com/pytorch-training:2.3.0-cpu-py311-ubuntu20.04-sagemaker} as branch-cpu
 ENV dev_type=CPU
 ARG DGL_VERSION
 # Install DGL CPU version
-RUN pip3 install dgl==${DGL_VERSION} -f https://data.dgl.ai/wheels/torch-2.3/repo.html && rm -rf /root/.cache
+RUN pip3 install dgl && rm -rf /root/.cache
 
 FROM branch-${DEVICE} AS final
 
