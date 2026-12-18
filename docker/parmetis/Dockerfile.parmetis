@@ -51,10 +51,10 @@ RUN pip install \
     && rm -rf /root/.cache
 
 RUN pip install \
-    dgl==${DGL_VERSION} \
+    dgl \
     ogb==${OGB_VERSION} \
     transformers==${TRANSFORMERS_VERSION} \
-    -f https://data.dgl.ai/wheels-internal/repo.html && rm -rf /root/.cache
+    && rm -rf /root/.cache
 
 FROM base as runtime
 
