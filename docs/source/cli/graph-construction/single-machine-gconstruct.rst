@@ -43,7 +43,9 @@ Full argument list of the ``gconstruct.construct_graph`` command
 * **-\-skip-nonexist-edges**: boolean value to decide whether skip edges whose endpoint nodes don't exist. Default is true.
 * **-\-ext-mem-workspace**: the directory where the tool can store intermediate data during graph construction. Suggest to use high-speed SSD as the external memory workspace.
 * **-\-ext-mem-feat-size**: the minimal number of feature dimensions that features can be stored in external memory. Default is 64.
-* **-\-output-conf-file**: The output file with the updated configurations that records the details of data transformation, e.g., convert to categorical value mappings, and max-min normalization ranges. If not specified, will save the updated configuration file in the **-\-output-dir** with name `data_transform_new.json`.
+* **-\-output-conf-file**: The output file with the updated configurations that records the details of data transformation, e.g., convert to categorical value mappings, and max-min normalization ranges.
+  If not specified, GraphStorm will save the updated configuration file in the **-\-output-dir** with name `data_transform_new.json`.
+  We recommend using the default value if you plan to deploy models as SageMaker endpoints that use the same data transformations.
 * **-\-use-graphbolt**:  ``New in version 0.4``. When set to ``"true"``, will convert the partitioned graph data to the GraphBolt format after
   partitioning, allowing GraphBolt training/inference jobs to be used downstream.
   Requires installed DGL version to be at least ``2.1.0``. See :ref:`using-graphbolt-ref` for a complete example.
@@ -186,6 +188,18 @@ GraphStorm provides a set of transformation operations for different types of fe
                   "range": [10, 50],
                   "bucket_cnt": 2,
                   "slide_window_size": 10},
+
+* **Numerical Feature Transformation with Tabular Foundation Model** performs feature engineering using the `Mitra Model <https://www.amazon.science/blog/mitra-mixed-synthetic-priors-for-enhancing-tabular-foundation-models>`_, 
+an experimental feature validated on the `H2GB Dataset <https://github.com/junhongmit/H2GB?tab=readme-ov-file>`_ for the combination of tabular foundation model embedding and graph neural network. 
+This model generates embeddings with the input for all original columns within each node/edge type, requiring a label column per row that defaults to the graph's primary classfication label. 
+In the configuration, the name field must be set to ``tabular``, while the optional ``target_col`` attribute specifies the label column for the tabular foundation model. Currently, the Mitra model strictly supports fully numerical tables, meaning every input column must contain only numerical values.
+We recommend to use GPU devices when performing the transformation for better effciency.
+
+.. note:: The label classes are restricted to a maximum of 10, so the label column should contain classes <= 10.
+
+  .. code:: json
+    "transform": {"name": "tabular",
+                  "target_col": str}
 
 * **No-op vector parsing and truncation** This is a no-op transformation that passes data along as-is.
   The input data needs to be single values, or vectors of float values. The transfomation parameters are:

@@ -29,9 +29,11 @@ from ..utils import get_rank, get_world_size, is_distributed, barrier, is_wholeg
 from ..utils import sys_tracker
 from .utils import dist_sum, flip_node_mask
 from ..utils import get_graph_name
-from ..config.config import FeatureGroup
+from ..config.config import FeatureGroup, GS_LM_FEATURE_KEY, GS_LE_FEATURE_KEY
 
 from ..wholegraph import is_wholegraph_embedding
+
+from ..config.config import TOKEN_IDX, VALID_LEN, ATT_MASK_IDX, TOKEN_TID_IDX
 
 def split_full_edge_list(g, etype, rank):
     ''' Split the full edge list of a graph.
@@ -45,15 +47,25 @@ def split_full_edge_list(g, etype, rank):
     return th.arange(start, end)
 
 def prepare_batch_input(g, input_nodes,
-                        dev='cpu', feat_field='feat'):
+                        dev='cpu', feat_field='feat',
+                        lm_ntypes=None):
     """ Prepare minibatch input features
 
     Note: The output is stored in dev.
 
+    .. versionchanged:: 0.5.1
+        1. Add a new argument ``lm_ntypes`` to support directly extracting tokenized text features
+           based on the given node types in ``lm_ntypes``. The tokenized text features will be save
+           in a new field `lm` in the feat dict returned. Values of the `lm` field 
+        2. Add a new function to support using learnable embeddings as node features. The learnable
+           embeddings will have a special feature name, `gs_learnable_embedding`. All nodes that
+           have this feature name will be automatically packed into the output dictionary for each
+           node type, no matter it exists in the ``feat_field`` or not.
+
     .. versionchanged:: 0.5.0
         When feat_field is a dict, its value(s) can be a list of str or a list
-        of FeatureGroup. The return value can be a dict of int or
-        FeatureGroupSize, respectively.
+        of ``FeatureGroup``. The return value can be a dict of int or
+        ``FeatureGroupSize``, respectively.
 
     Parameters
     ----------
@@ -65,6 +77,8 @@ def prepare_batch_input(g, input_nodes,
         Device to put output in.
     feat_field: str or dict of list of str or dict of list of FeatureGroup
         Fields to extract features.
+    lm_ntypes: list[str], default: None
+        Node types with language model features. 
 
     Return:
     -------
@@ -73,6 +87,9 @@ def prepare_batch_input(g, input_nodes,
     """
     feat = {}
     for ntype, nid in input_nodes.items():
+        # get feature name from feat_field for the ntype. If feat_field is None, feat_name
+        # is None. If feat_field is a string, feat_name is the string for all node types.
+        # If feat_field is a dict, get the value of corresponding node type.
         feat_name = None if feat_field is None else \
             [feat_field] if isinstance(feat_field, str) \
             else feat_field[ntype] if ntype in feat_field else None
@@ -117,6 +134,40 @@ def prepare_batch_input(g, input_nodes,
                 else:
                     # The feature is 2D
                     feat[ntype] = th.cat(feats, dim=1)
+
+        lm_feat = None
+        if lm_ntypes and ntype in lm_ntypes:
+            lm_feat = {}
+            for lm_feat_type in [TOKEN_IDX, VALID_LEN, ATT_MASK_IDX, TOKEN_TID_IDX]:
+                if lm_feat_type in g.nodes[ntype].data:
+                    # store lm feature as a new dict
+                    if ntype not in lm_feat:
+                        lm_feat[ntype] = {}
+                    lm_feat[ntype][lm_feat_type] = g.nodes[ntype].data[lm_feat_type][nid].to(dev)
+        if lm_feat:
+            # put lm_feat in feat as a new dictionary.
+            if GS_LM_FEATURE_KEY not in feat:
+                feat[GS_LM_FEATURE_KEY] = {}
+            feat[GS_LM_FEATURE_KEY].update(lm_feat)
+
+        # For real-time inference, users could provide learnable embeddings as a special type
+        # of node feature. This could happen when some node are featureless or features are not
+        # used in model training, or users set `use_node_embedding` to be True. The feature name
+        # of learnable embeddings must be GS_LE_FEATURE_KEY, i.e., "gs_learnable_embedding".
+        le_feat = None
+        for feat_name, feats in g.nodes[ntype].data.items():
+            le_feat = {}
+            if feat_name == GS_LE_FEATURE_KEY:
+                if ntype not in le_feat:
+                    le_feat[ntype] = {}
+                le_feat[ntype] = feats[nid]
+
+        if le_feat:
+            # add learnable embeddings as a dict to feat with `gs_learnable_embedding` as the key
+            if GS_LE_FEATURE_KEY not in feat:
+                feat[GS_LE_FEATURE_KEY] = {}
+            feat[GS_LE_FEATURE_KEY].update(le_feat)
+
     return feat
 
 def prepare_batch_edge_input(g, input_edges,
@@ -174,6 +225,47 @@ def prepare_batch_edge_input(g, input_edges,
                 # The feature is 2D
                 feat[etype] = th.cat(feats, dim=1)
     return feat
+
+def prepare_blocks_edge_feats(g, input_blocks, efeat_fields, device='cpu'):
+    """ Prepare edge features for blocks.
+
+    .. versionadded:: 0.5
+        Separate this function from `GSgnnData` class in v0.5 to support real-time node-level
+        inference on Amazon SageMaker endpoints.
+    
+    This function is same as the built-in class function of `GSgnnData`. But can be directly
+    called for other APIs without initializing a `GSgnnData` class.
+
+    Parameters
+    ----------
+    input_blocks : list of DGLblock
+        The input blocks with edge features to be extracted.
+    efeat_fields: string or dict of list of strings
+        The edge feature fields to be extracted.
+    device : Pytorch device
+        The device where the returned edge features are stored.
+
+    Returns
+    -------
+    block_edge_input_feats: list of dict of Tensors
+        The returned edge features for all blocks in the format of
+        [{etype1: tensor, etype2: tensor}, ...]. If features do not exist, will return a list
+        of empty dictionaries, e.g., [{}, {}].
+    """
+    block_edge_input_feats = []
+    for block in input_blocks:
+        input_edges = {}
+        for etype in block.canonical_etypes:
+            if block.num_edges(etype) == 0:
+                continue
+            eid = block.edges[etype].data[dgl.EID]
+            input_edges[etype] = eid
+        edge_feat = prepare_batch_edge_input(g, input_edges, dev=device,
+                                             feat_field=efeat_fields)
+        # if no edge feature, will return an empty dict
+        block_edge_input_feats.append(edge_feat)
+
+    return block_edge_input_feats
 
 class GSgnnData():
     """ The GraphStorm data class.
@@ -465,6 +557,10 @@ class GSgnnData():
         .. versionadded:: 0.4.0
             Add ``get_blocks_edge_feat`` in 0.4.0 to support edge features in message passing.
 
+        .. versionchanged:: 0.5
+            Moved the implementation of this function out of `GSgnnData` class in v0.5 to support
+            real-time node-level inference.
+
         Parameters
         ----------
         input_blocks : list of DGLblock
@@ -479,19 +575,8 @@ class GSgnnData():
         block_edge_input_feats: list of dict of Tensors
             The returned edge features for all blocks.
         """
-        block_edge_input_feats = []
-        for block in input_blocks:
-            input_edges = {}
-            for etype in block.canonical_etypes:
-                if block.num_edges(etype) == 0:
-                    continue
-                eid = block.edges[etype].data[dgl.EID]
-                input_edges[etype] = eid
-            edge_feat = self.get_edge_feats(input_edges, efeat_fields, device)
-            # if no edge feature, will return an empty dict, also add
-            block_edge_input_feats.append(edge_feat)
-
-        return block_edge_input_feats
+        # directly call the `prepare_blocks_edge_feats` function
+        return prepare_blocks_edge_feats(self._g, input_blocks, efeat_fields, device=device)
 
     def _check_ntypes(self, ntypes):
         """ Check the input ntype(s) and convert it into list of strs

@@ -23,16 +23,24 @@ import sys
 import abc
 import json
 import warnings
+import gc
 from abc import ABC, abstractmethod
 from numbers import Integral
 from typing import Any, Dict, List, Optional
+from tqdm import tqdm
 
 import numpy as np
 import torch as th
+import pandas as pd
 
 from scipy.special import erfinv # pylint: disable=no-name-in-module
 from transformers import AutoTokenizer
 from transformers import AutoModel, AutoConfig
+# Auto-Tabular feature encoding
+from autogluon.tabular import TabularPredictor
+from autogluon.tabular.models.mitra._internal.data.dataset_finetune import DatasetFinetune
+from autogluon.tabular.models.mitra._internal.config.enums import Task, LossName, ModelName
+from autogluon.tabular.models.mitra._internal.core.trainer_finetune import CollatorWithPadding
 
 from .file_io import read_index
 from .utils import (ExtMemArrayWrapper,
@@ -40,6 +48,7 @@ from .utils import (ExtMemArrayWrapper,
                     generate_hash,
                     validate_features,
                     validate_numerical_feats)
+from ..config.config import GS_LE_FEATURE_KEY
 
 LABEL_STATS_FIELD = "training_label_stats"
 LABEL_STATS_FREQUENCY_COUNT = "frequency_cnt"
@@ -216,6 +225,7 @@ class FeatTransform(ABC):
         self._col_name = col_name
         self._feat_name = feat_name
         self._out_dtype = out_dtype
+        self._feat_dim = None
 
     @property
     def col_name(self):
@@ -234,6 +244,20 @@ class FeatTransform(ABC):
         """ Output feature dtype
         """
         return self._out_dtype
+
+    @property
+    def feat_dim(self):
+        """ Output feature dimension
+        """
+        return self._feat_dim
+
+    @feat_dim.setter
+    def feat_dim(self, new_feat_dim):
+        """ Set the feature dimension
+        """
+        if not isinstance(new_feat_dim, tuple):
+            raise ValueError("Feature dimension must be a tuple.")
+        self._feat_dim = new_feat_dim
 
     def __call__(self, feats):
         """ This transforms the features.
@@ -452,6 +476,8 @@ class BucketTransform(FeatTransform):
             if f <= min_val:
                 encoding[i][0] = 1.0
 
+        # encoding shape is initialized as 2D.
+        self.feat_dim = encoding.shape[1:]
         return {self.feat_name: encoding}
 
 class CategoricalTransform(TwoPhaseFeatTransform):
@@ -547,6 +573,9 @@ class CategoricalTransform(TwoPhaseFeatTransform):
                 idx = [self._val_dict[val] for val in feat.split(self._separator) \
                        if val in self._val_dict]
                 encoding[i, idx] = 1
+
+        # encoding shape is initialized as 2D.
+        self.feat_dim = encoding.shape[1:]
         return {self.feat_name: encoding}
 
 class NumericalMinMaxTransform(TwoPhaseFeatTransform):
@@ -605,6 +634,7 @@ class NumericalMinMaxTransform(TwoPhaseFeatTransform):
                 # It will load all data into main memory.
                 feats = feats.to_numpy()
             feats = self.feat2numerical(feats)
+
             assert validate_numerical_feats(feats), \
                 f"There are NaN, Inf or missing value in the {self.feat_name} feature."
 
@@ -692,6 +722,7 @@ class NumericalMinMaxTransform(TwoPhaseFeatTransform):
         feats[feats > 1] = 1 # any value > self._max_val is set to self._max_val
         feats[feats < 0] = 0 # any value < self._min_val is set to self._min_val
 
+        self.feat_dim = feats.shape[1:] if len(feats.shape) > 1 else (1,)
         return {self.feat_name: feats}
 
 class NumericalStandardTransform(TwoPhaseFeatTransform):
@@ -812,6 +843,7 @@ class NumericalStandardTransform(TwoPhaseFeatTransform):
         feats = self.feat2numerical(feats)
         feats = feats / self._summation
 
+        self.feat_dim = feats.shape[1:] if len(feats.shape) > 1 else (1,)
         return {self.feat_name: feats}
 
 class RankGaussTransform(GlobalProcessFeatTransform):
@@ -855,6 +887,7 @@ class RankGaussTransform(GlobalProcessFeatTransform):
         assert isinstance(feats, (np.ndarray, ExtMemArrayWrapper)), \
                 f"The feature {self.feat_name} has to be NumPy array."
 
+        self.feat_dim = feats.shape[1:] if len(feats.shape) > 1 else (1,)
         feats = self.feat2numerical(feats)
         if validate_features():
             assert validate_numerical_feats(feats), \
@@ -911,6 +944,7 @@ class Tokenizer(FeatTransform):
     def __init__(self, col_name, feat_name, bert_model, max_seq_length):
         super(Tokenizer, self).__init__(col_name, feat_name)
         self.tokenizer = AutoTokenizer.from_pretrained(bert_model)
+        self.config = AutoConfig.from_pretrained(bert_model)
         self.max_seq_length = max_seq_length
 
     def call(self, feats):
@@ -943,6 +977,8 @@ class Tokenizer(FeatTransform):
         token_id_name = 'input_ids'
         atten_mask_name = 'attention_mask'
         token_type_id_name = 'token_type_ids'
+
+        self.feat_dim = (self.config.hidden_size,)
         return {token_id_name: th.cat(tokens, dim=0).numpy(),
                 atten_mask_name: th.cat(att_masks, dim=0).numpy(),
                 token_type_id_name: th.cat(type_ids, dim=0).numpy()}
@@ -1045,6 +1081,8 @@ class Text2BERT(FeatTransform):
         else:
             feats = out_embs[0]
 
+        # Huggingface model outputs should have 2D shape.
+        self.feat_dim = feats.shape[1:]
         return {self.feat_name: feats}
 
 class Noop(FeatTransform):
@@ -1126,6 +1164,7 @@ class Noop(FeatTransform):
                 # Need to convert to in-memory array to make truncation possible
                 feats = feats.to_numpy()[:, :self.truncate_dim]
 
+        self.feat_dim = feats.shape[1:] if len(feats.shape) > 1 else (1,)
         return {self.feat_name: feats}
 
 class HardEdgeNegativeTransform(TwoPhaseFeatTransform):
@@ -1287,6 +1326,8 @@ class HardEdgeNegativeTransform(TwoPhaseFeatTransform):
             # per edge), GraphStorm fills the rest with -1.
             neg_ids[i][:nids.shape[0]] = nids
 
+        # neg_ids shape is initialized as 2D.
+        self.feat_dim = neg_ids.shape[1:]
         return {self.feat_name: neg_ids}
 
 class HardEdgeDstNegativeTransform(HardEdgeNegativeTransform):
@@ -1298,6 +1339,215 @@ class HardEdgeDstNegativeTransform(HardEdgeNegativeTransform):
         self._target_etype = tuple(etype)
         # target node type is destination node type.
         self._target_ntype = etype[2]
+
+class TabularFMTransform(FeatTransform):
+    """Transform input tabular numerical columns into tabular foundation model 
+    embedding with Mitra Model. Each row would expect a label column for Mitra.
+    Mitra Model: https://arxiv.org/abs/2510.2120. It is an experimental feature.
+
+    Parameters
+    ----------
+    target_col: str
+        Target label column for mitra embedding.
+
+    .. versionadded:: 0.5.1
+    """
+
+    def __init__(self, col_name, feat_name, out_dtype=None, target_col=None):
+        out_dtype = np.float32 if out_dtype is None else out_dtype
+        super(TabularFMTransform, self).__init__(col_name, feat_name, out_dtype)
+        assert self.out_dtype is not None
+        self.tabular_fm_predictor = TabularPredictor(label=target_col, problem_type='multiclass')
+
+        if th.cuda.is_available():
+            self.device = "cuda"
+        else:
+            self.device = "cpu"
+
+    def save_input_embeddings_hook(self, name, hidden_embeddings_container):
+        """Create a hook function that captures intermediate representations"""
+        # pylint: disable=unused-argument
+        def hook_fn(module, inp, out):
+            if th.is_tensor(inp):
+                hidden_embeddings_container[name] = inp.detach().cpu()
+            elif isinstance(inp, (tuple, list)):
+                hidden_embeddings_container[name] = [x.detach().cpu() \
+                    if th.is_tensor(x) else x for x in inp]
+            elif isinstance(inp, dict):
+                hidden_embeddings_container[name] = {k: v.detach().cpu() \
+                    if th.is_tensor(v) else v for k, v in inp.items()}
+            else:
+                hidden_embeddings_container[name] = inp
+        return hook_fn
+
+
+    def register_hooks_for_embeddings(self, model, hidden_embeddings_container, layer_names=None):
+        """Register hooks to capture intermediate representations"""
+        hooks = []
+
+        if layer_names is None:
+            for name, module in model.named_modules():
+                if name:
+                    hook = module.register_forward_hook(
+                        self.save_input_embeddings_hook(name, hidden_embeddings_container))
+                    hooks.append(hook)
+        else:
+            for name, module in model.named_modules():
+                if name in layer_names:
+                    hook = module.register_forward_hook(
+                        self.save_input_embeddings_hook(name, hidden_embeddings_container))
+                    hooks.append(hook)
+        return hooks
+
+    def inference_embedding(self, feats_df):
+        """Generate embeddings from a trained Mitra predictor"""
+        if self.tabular_fm_predictor.transform_features is not None:
+            feats_df = self.tabular_fm_predictor._learner.transform_features(feats_df)
+        tabular_fm_trainer = self.tabular_fm_predictor._learner.load_trainer()
+        ensemble_model = tabular_fm_trainer.load_model("Mitra")
+        feats_df = ensemble_model.preprocess(feats_df)
+        model = ensemble_model.model
+
+        assert len(model.trainers) == 1, \
+            "the number of trainer should be one instead of a ensembled one"
+        trainer = model.trainers[0]
+        if isinstance(feats_df, pd.DataFrame):
+            feats_df = feats_df.values
+        x_support, y_support, x_query = model.X, model.y, feats_df
+        x_support_transformed = trainer.preprocessor.transform_X(x_support)
+        y_support_transformed = trainer.preprocessor.transform_y(y_support)
+        x_query_transformed = trainer.preprocessor.transform_X(x_query)
+
+        dataset = DatasetFinetune(
+            trainer.cfg,
+            x_support=x_support_transformed,
+            y_support=y_support_transformed,
+            x_query=x_query_transformed,
+            y_query=None,
+            max_samples_support=trainer.cfg.hyperparams['max_samples_support'],
+            max_samples_query=trainer.cfg.hyperparams['max_samples_query'],
+            rng=trainer.rng,
+        )
+
+        # Need to use DataLoader for DatasetFinetune
+        loader = th.utils.data.DataLoader(
+            dataset,
+            batch_size=1,
+            shuffle=False,
+            pin_memory=True,
+            num_workers=8,
+            drop_last=False,
+            collate_fn=CollatorWithPadding(
+                max_features=trainer.cfg.hyperparams['dim_embedding'],
+                pad_to_max_features=False
+            ),
+        )
+        trainer.model.eval()
+
+        embeddings = []
+        avg_embeddings = []
+
+        with th.no_grad():
+            for batch_idx, batch in enumerate(
+                tqdm(loader, desc="Processing batches for mitra embeddings")
+            ):
+                cached_hidden_embeddings = {}
+                hooks = self.register_hooks_for_embeddings(
+                    trainer.model, cached_hidden_embeddings, ['final_layer_norm']
+                )
+
+                try:
+                    with th.autocast(device_type=self.device,
+                                    dtype=getattr(th, trainer.cfg.hyperparams['precision'])):
+                        x_s = batch['x_support'].to(self.device, non_blocking=True)
+                        y_s = batch['y_support'].to(self.device, non_blocking=True)
+                        x_q = batch['x_query'].to(self.device, non_blocking=True)
+                        padding_features = batch['padding_features'].to(self.device,
+                                                                        non_blocking=True)
+                        padding_obs_support = batch['padding_obs_support'].to(self.device,
+                                                                        non_blocking=True)
+                        padding_obs_query = batch['padding_obs_query'].to(self.device,
+                                                                        non_blocking=True)
+
+                        if trainer.cfg.task == Task.REGRESSION and \
+                            trainer.cfg.hyperparams['regression_loss'] == LossName.CROSS_ENTROPY:
+                            y_s = th.bucketize(y_s, trainer.bins) - 1
+                            y_s = th.clamp(y_s, 0,
+                                trainer.cfg.hyperparams['dim_output']-1).to(th.int64)
+
+                        if trainer.cfg.model_name == ModelName.TABPFN:
+                            _ = trainer.model(x_s, y_s, x_q, task=trainer.cfg.task).squeeze(-1)
+                        elif trainer.cfg.model_name in [ModelName.TAB2D,
+                                                    ModelName.TAB2D_COL_ROW, ModelName.TAB2D_SDPA]:
+                            _ = trainer.model(x_s, y_s, x_q, padding_features,
+                                            padding_obs_support, padding_obs_query)
+
+                    if 'final_layer_norm' in cached_hidden_embeddings:
+                        embedding_slice = \
+                            cached_hidden_embeddings['final_layer_norm'][0][0, :, 0]\
+                                .detach().cpu().numpy()
+                        avg_embedding_slice = \
+                            cached_hidden_embeddings['final_layer_norm'][0][0, :, 1:]\
+                                .detach().mean(dim=-1).cpu().numpy()
+
+                        embeddings.append(embedding_slice.astype(np.float32))
+                        avg_embeddings.append(avg_embedding_slice.astype(np.float32))
+
+                        del cached_hidden_embeddings['final_layer_norm']
+
+                finally:
+                    for hook in hooks:
+                        hook.remove()
+                    cached_hidden_embeddings.clear()
+                    if batch_idx % 10 == 0:
+                        th.cuda.empty_cache()
+                        gc.collect()
+
+            th.cuda.empty_cache()
+            gc.collect()
+
+        embeddings = np.concatenate(embeddings, axis=0)
+        return embeddings
+
+    def call(self, feats):
+        """ This transforms the features with Tabular Model Embedding.
+
+        Parameters
+        ----------
+        feats : Numpy array
+            The feature data
+
+        Returns
+        -------
+        dict : The key is the feature name, the value is the feature.
+        """
+        # Expand 2-D array into 1-D array
+        result = {}
+        for k, v in feats.items():
+            arr = np.array(v)
+            if arr.ndim > 1:
+                for i in range(arr.shape[1]):
+                    result[f'{k}_{i}'] = arr[:, i]
+            else:
+                result[k] = arr
+
+        # Increase ag.max_memory_usage_ratio to avoid OOM
+        # Set ag.max_rows to avoid maximum rows.
+        feats_df = pd.DataFrame(result)
+        self.tabular_fm_predictor.fit(
+            feats_df,
+            hyperparameters={
+                "MITRA": {
+                    "fine_tune": False,
+                    "ag.max_memory_usage_ratio": 1000000,
+                    "ag.max_rows": None,
+                }
+            })
+        embs = self.inference_embedding(feats_df)
+
+        self.feat_dim = embs.shape[1:] if len(embs.shape) > 1 else (1,)
+        return {self.feat_name: embs}
+
 
 def parse_feat_ops(confs, input_data_format=None):
     """ Parse the configurations for processing the features
@@ -1324,11 +1574,16 @@ def parse_feat_ops(confs, input_data_format=None):
     assert isinstance(confs, list), \
             "The feature configurations need to be in a list."
     for feat in confs:
-        assert 'feature_col' in feat, \
-                "'feature_col' must be defined in a feature field."
-        assert (isinstance(feat['feature_col'], str) and feat['feature_col'] != "") \
-               or (isinstance(feat['feature_col'], list) and len(feat['feature_col']) >= 1), \
-            "feature column should not be empty"
+        if feat.get('transform', {}).get('name') != 'tabular':
+            assert 'feature_col' in feat, \
+                    "'feature_col' must be defined in a feature field."
+            assert (isinstance(feat['feature_col'], str) and feat['feature_col'] != "") \
+                or (isinstance(feat['feature_col'], list) and len(feat['feature_col']) >= 1), \
+                "feature column should not be empty"
+        else:
+            feat['feature_col'] = None
+            assert 'feature_name' in feat, ("The feature 'feature_name' is missing. "
+                "It must be defined for tabular model transformation")
         feat_name = feat['feature_name'] if 'feature_name' in feat else feat['feature_col']
 
         out_dtype = _get_output_dtype(feat['out_dtype']) if 'out_dtype' in feat else None
@@ -1436,6 +1691,16 @@ def parse_feat_ops(confs, input_data_format=None):
                 transform = HardEdgeDstNegativeTransform(feat['feature_col'],
                                                          feat_name,
                                                          separator=separator)
+            elif conf['name'] == "tabular":
+                if 'target_col' in conf:
+                    target_col = conf['target_col']
+                else:
+                    target_col = None
+                transform = TabularFMTransform(
+                    'tabular',
+                    feat_name,
+                    target_col=target_col
+                )
             elif conf['name'] == 'no-op':
                 if 'separator' in conf:
                     assert isinstance(conf['separator'], str), \
@@ -1468,6 +1733,63 @@ def parse_feat_ops(confs, input_data_format=None):
             hard_edge_neg_ops.append(op)
 
     return ops, two_phase_feat_ops, after_merge_feat_ops, hard_edge_neg_ops
+
+def update_ops(feat_ops, input_feats):
+    """ update the feature operations based on existing input features.
+
+    This function handles the cases where some node features were not used in model training, but
+    exist in payload graphs. Or users set learnable embeddings as input features. In this case,
+    the graph construction JSON file does not have the embeddings information.
+    
+    1. For the first case, will remove the corresponding transformation operations from the
+       operation list. And let the steps after payload graph construction to check if node
+       featuers should be presented in graph by checking the updated model training YAML file.
+    2. For the learnable embedings, will apply No-op transformation operation.
+
+    Parameters
+    ----------
+        feat_ops: List of FeatTransforms
+            A list of feature transformation operations.
+        input_feats: dict
+            Input features in the format of a {feat_name: feature}.
+
+    Returns
+    -------
+        ops: List of FeatTransforms
+            A list of feature transformation operations after handling two cases.
+        two_phase_feat_ops: List of FeatTransforms
+            A list of two phase feature transformation operations.
+        after_merge_feat_ops: dict
+            A dict of merged feature transformation operations.
+        hard_edge_neg_ops: List of FeatTransforms
+            A list of hard edge negative transformation operations.
+    """
+    # filter out operations of non-existing node features
+    new_feat_ops = [op for op in feat_ops if op.feat_name in input_feats]
+
+    # add No-op operation on learnable embedding
+    for feat_name, _ in input_feats.items():
+        if feat_name == GS_LE_FEATURE_KEY:
+            transform = Noop(
+                    feat_name,
+                    feat_name,
+                )
+            new_feat_ops.append(transform)
+
+    # recreate other operations
+    two_phase_feat_ops = []
+    after_merge_feat_ops = {}
+    hard_edge_neg_ops = []
+
+    for op in new_feat_ops:
+        if isinstance(op, TwoPhaseFeatTransform):
+            two_phase_feat_ops.append(op)
+        if isinstance(op, GlobalProcessFeatTransform):
+            after_merge_feat_ops[op.feat_name] = op
+        if isinstance(op, HardEdgeNegativeTransform):
+            hard_edge_neg_ops.append(op)
+
+    return new_feat_ops, two_phase_feat_ops, after_merge_feat_ops, hard_edge_neg_ops
 
 def preprocess_features(data, ops: List[TwoPhaseFeatTransform]):
     """ Pre-process the data with the specified operations.
@@ -1528,9 +1850,13 @@ def process_features(data, ops: List[FeatTransform], ext_mem_path=None):
 
     Returns
     -------
-    dict : the key is the data name, the value is the processed data.
+    new_data: dict
+        The key is the data name, the value is the processed data.
+    feat_dim_dict: dict
+        The key is the feat_name, and the value is the feature dimension.
     """
     new_data = {}
+    feat_dim_dict = {}
     for op in ops:
         if isinstance(op.col_name, str):
             col_name = [op.col_name]
@@ -1546,8 +1872,11 @@ def process_features(data, ops: List[FeatTransform], ext_mem_path=None):
             wrapper = ExtFeatureWrapper(feature_path)
         else:
             wrapper = None
-        for col in col_name:
-            res = op(data[col])
+        for col in col_name or col == "tabular":
+            if col != 'tabular':
+                res = op(data[col])
+            else:
+                res = op(data)
             # Do not expect multiple keys for multiple columns, the expected output will only
             # have 1 key/val pair. But for single column, some feature transformations like
             # Tokenizer will return multiple key-val pairs, so do not check for single column
@@ -1574,10 +1903,21 @@ def process_features(data, ops: List[FeatTransform], ext_mem_path=None):
                         if key in new_data else val
                     new_data[key] = val
 
+            # Write feature dimension back to the feature config
+            # Updates the feature dimension, provided as a tuple in op.feat_dim. If the feature name
+            # already exists, this logic assumes the features are being concatenated
+            # along the 0-th axis. It therefore constructs a new dimension tuple by accumulating
+            # the size of this first dimension and keeping all subsequent dimension sizes constant.
+            if op.feat_name not in feat_dim_dict:
+                feat_dim_dict[op.feat_name] = op.feat_dim
+            else:
+                feat_dim_dict[op.feat_name] = (op.feat_dim[0] + feat_dim_dict[op.feat_name][0],) + \
+                                        feat_dim_dict[op.feat_name][1:]
+
         if len(col_name) > 1 and ext_mem_path is not None:
             new_data[tmp_key] = wrapper.merge()
 
-    return new_data
+    return new_data, feat_dim_dict
 
 def get_valid_label_index(label):
     """ Get the index of the samples with valid labels.

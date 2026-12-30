@@ -17,22 +17,30 @@ import pytest
 import inspect
 
 import numpy as np
+import torch as th
 from numpy.testing import assert_equal, assert_almost_equal, assert_raises
 from scipy.special import erfinv
+from transformers import AutoTokenizer, AutoModel, AutoConfig
 
+import graphstorm as gs
 from graphstorm.gconstruct.transform import (
     parse_feat_ops,
     process_features,
-    preprocess_features
+    preprocess_features,
+    update_ops
 )
 from graphstorm.gconstruct.transform import (_get_output_dtype,
                                              NumericalMinMaxTransform,
                                              NumericalStandardTransform,
+                                             GlobalProcessFeatTransform,
                                              Noop,
                                              RankGaussTransform,
                                              CategoricalTransform,
                                              BucketTransform,
-                                             HardEdgeDstNegativeTransform)
+                                             HardEdgeDstNegativeTransform,
+                                             Tokenizer,
+                                             Text2BERT,
+                                             TabularFMTransform)
 from graphstorm.gconstruct.transform import (_check_label_stats_type,
                                              collect_label_stats,
                                              CustomLabelProcessor,
@@ -40,6 +48,7 @@ from graphstorm.gconstruct.transform import (_check_label_stats_type,
 from graphstorm.gconstruct.transform import (LABEL_STATS_FIELD,
                                              LABEL_STATS_FREQUENCY_COUNT)
 from graphstorm.gconstruct.id_map import IdMap
+
 
 def test_get_output_dtype():
     assert _get_output_dtype("float16") == np.float16
@@ -268,6 +277,7 @@ def test_fp_transform(input_dtype):
     assert_equal(np.array(transform_conf['min_val']),
                  np.array([-1.,-1.,-1.]))
     result = transform(feats)
+    assert transform.feat_dim == (3,)
     true_result = (feats - min_val) / (max_val - min_val)
     true_result[true_result > 1] = 1
     true_result[true_result < 0] = 0
@@ -290,6 +300,7 @@ def test_fp_transform(input_dtype):
     assert_equal(np.array(transform_conf['min_val']),
                  np.array([-1.,-1.,-1.]))
     result = transform(feats)
+    assert transform.feat_dim == (3,)
     true_result = (feats - min_val) / (max_val - min_val)
     true_result[true_result > 1] = 1
     true_result[true_result < 0] = 0
@@ -312,6 +323,7 @@ def test_fp_transform(input_dtype):
     assert_equal(np.array(transform_conf['min_val']),
                  min_val)
     result = transform(feats)
+    assert transform.feat_dim == (3,)
     true_result = (feats - min_val) / (max_val - min_val)
     true_result[true_result > 1] = 1
     true_result[true_result < 0] = 0
@@ -327,6 +339,7 @@ def test_fp_min_max_transform(input_dtype, out_dtype):
     transform._min_val = min_val
     feats = np.random.randn(100).astype(input_dtype)
     norm_feats = transform(feats)["test"]
+    assert transform.feat_dim == (1,)
     if out_dtype is not None:
         assert norm_feats.dtype == np.float16
     else:
@@ -339,6 +352,7 @@ def test_fp_min_max_transform(input_dtype, out_dtype):
 
     feats = np.random.randn(100, 1).astype(input_dtype)
     norm_feats = transform(feats)["test"]
+    assert transform.feat_dim == (1,)
     if out_dtype is not None:
         assert norm_feats.dtype == np.float16
     else:
@@ -356,6 +370,7 @@ def test_fp_min_max_transform(input_dtype, out_dtype):
     transform._min_val = min_val
     feats = np.random.randn(10, 3).astype(input_dtype)
     norm_feats = transform(feats)["test"]
+    assert transform.feat_dim == (3,)
     if out_dtype is not None:
         assert norm_feats.dtype == np.float16
     else:
@@ -401,6 +416,7 @@ def test_categorize_transform():
     assert len(transform_conf["mapping"]) == 10
     feat = np.array([None, None]) # transform numpy array with None value.
     cat_feat = transform(feat)
+    assert transform.feat_dim == (len(transform_conf["mapping"]),)
     assert "test" in cat_feat
     assert np.all(cat_feat["test"][0] == 0)
     assert np.all(cat_feat["test"][1] == 0)
@@ -411,6 +427,7 @@ def test_categorize_transform():
     feat = np.array(feat)
     feat_with_unknown = np.array(feat_with_unknown)
     cat_feat = transform(feat)
+    assert transform.feat_dim == (len(transform_conf["mapping"]),)
     assert "test" in cat_feat
     for i, (feat, str_i) in enumerate(zip(cat_feat["test"], feat)):
         if i == 0:
@@ -444,6 +461,7 @@ def test_categorize_transform():
     transform.update_info(info)
     feat = np.array([f"{i},{i+1}" for i in np.random.randint(0, 9, 100)])
     cat_feat = transform(feat)
+    assert transform.feat_dim == (len(transform_conf["mapping"]),)
     assert "test" in cat_feat
     for feat, str_feat in zip(cat_feat["test"], feat):
         # make sure two elements are 1
@@ -462,6 +480,7 @@ def test_categorize_transform():
     feat = np.array(feat)
     feat_with_unknown = np.array(feat_with_unknown)
     cat_feat = transform(feat_with_unknown)
+    assert transform.feat_dim == (len(transform_conf["mapping"]),)
     assert "test" in cat_feat
     for feat, str_feat in zip(cat_feat["test"], feat):
         # make sure two elements are 1
@@ -483,6 +502,7 @@ def test_categorize_transform():
     transform.update_info([])
     feat = np.array([str(i) for i in np.random.randint(0, 10, 100)])
     cat_feat = transform(feat)
+    assert transform.feat_dim == (len(transform_conf["mapping"]),)
     assert "test" in cat_feat
     for feat, str_i in zip(cat_feat["test"], feat):
         # make sure one value is 1
@@ -514,6 +534,7 @@ def test_categorize_transform():
     feat = np.array([str(i) for i in np.random.randint(0, 10, 100)])
     feat[0] = int(feat[0])
     cat_feat = transform(feat)
+    assert transform.feat_dim == (len(transform_conf["mapping"]),)
     assert "test" in cat_feat
     for feat, str_i in zip(cat_feat["test"], feat):
         # make sure one value is 1
@@ -533,6 +554,7 @@ def test_categorize_transform():
             np.array([i for i in range(4, 10)])]
     transform.update_info(info)
     cat_feat = transform(feat)
+    assert transform.feat_dim == (len(transform_conf["mapping"]),)
     assert "test" in cat_feat
     for feat, str_i in zip(cat_feat["test"], feat):
         # make sure one value is 1
@@ -551,6 +573,7 @@ def test_categorize_transform():
     transform = CategoricalTransform("test1", "test", transform_conf=transform_conf)
     assert len(transform_conf["mapping"]) == 10
     cat_feat = transform(feat)
+    assert transform.feat_dim == (len(transform_conf["mapping"]),)
     assert "test" in cat_feat
     for feat, str_i in zip(cat_feat["test"], feat):
         # make sure one value is 1
@@ -571,6 +594,7 @@ def test_noop_transform(out_dtype):
     else:
         assert norm_feats["test"].dtype == np.float32
 
+    assert transform.feat_dim == (1,)
     # invalid input
     feats[0] = np.nan
     with assert_raises(AssertionError):
@@ -595,6 +619,7 @@ def test_noop_str_vector():
     feats = np.array(["1;2;3", "4;5;6", "7;8;9"])
     vector_feats = transform(feats)
 
+    assert transform.feat_dim == (3,)
     expected_array = np.array([[1, 2, 3], [4, 5, 6], [7, 8, 9]])
 
     assert_equal(vector_feats["test"], expected_array)
@@ -606,8 +631,10 @@ def test_rank_gauss_transform(input_dtype, out_dtype):
     transform = RankGaussTransform("test", "test", out_dtype=out_dtype, epsilon=eps)
     feat_0 = np.random.randn(100,2).astype(input_dtype)
     feat_trans_0 = transform(feat_0)['test']
+    assert transform.feat_dim == (2,)
     feat_1 = np.random.randn(100,2).astype(input_dtype)
     feat_trans_1 = transform(feat_1)['test']
+    assert transform.feat_dim == (2,)
     assert feat_trans_0.dtype == np.float32
     assert feat_trans_1.dtype == np.float32
     def rank_gauss(feat):
@@ -997,6 +1024,7 @@ def test_bucket_transform(out_dtype):
                  bucket_range=bucket_range, slide_window_size=0, out_dtype=out_dtype)
     feats = np.array([1, 11, 21, 31])
     bucket_feats = transform(feats)
+    assert transform.feat_dim == (2,)
     if out_dtype is not None:
         assert bucket_feats['test'].dtype == np.float16
     else:
@@ -1011,6 +1039,7 @@ def test_bucket_transform(out_dtype):
     transform = BucketTransform("test", "test", 2,
                  bucket_range=bucket_range, slide_window_size=0, out_dtype=out_dtype)
     bucket_feats = transform(feats)
+    assert transform.feat_dim == (2,)
     if out_dtype is not None:
         assert bucket_feats['test'].dtype == np.float16
     else:
@@ -1025,6 +1054,7 @@ def test_bucket_transform(out_dtype):
                  bucket_range=bucket_range, slide_window_size=10, out_dtype=out_dtype)
     feats = np.array([1, 11, 21, 31])
     bucket_feats = transform(feats)
+    assert transform.feat_dim == (2,)
     if out_dtype is not None:
         assert bucket_feats['test'].dtype == np.float16
     else:
@@ -1039,6 +1069,7 @@ def test_bucket_transform(out_dtype):
                                 bucket_range=bucket_range, out_dtype=out_dtype)
     feats = np.array([1, 10, 20, 30])
     bucket_feats = transform(feats)
+    assert transform.feat_dim == (2,)
     if out_dtype is not None:
         assert bucket_feats['test'].dtype == np.float16
     else:
@@ -1054,6 +1085,7 @@ def test_bucket_transform(out_dtype):
                                 out_dtype=out_dtype)
     feats = np.array([1, 10, 20, 30])
     bucket_feats = transform(feats)
+    assert transform.feat_dim == (3,)
     if out_dtype is not None:
         assert bucket_feats['test'].dtype == np.float16
     else:
@@ -1069,6 +1101,7 @@ def test_bucket_transform(out_dtype):
                                 out_dtype=out_dtype)
     feats = np.array([1, 10, 20, 30])
     bucket_feats = transform(feats)
+    assert transform.feat_dim == (2,)
     if out_dtype is not None:
         assert bucket_feats['test'].dtype == np.float16
     else:
@@ -1085,6 +1118,45 @@ def test_bucket_transform(out_dtype):
     feats = np.array([1, 10, 20, np.inf])
     with assert_raises(AssertionError):
         bucket_feats = transform(feats)
+
+@pytest.mark.parametrize("out_dtype", [None, np.float16])
+def test_tabular_fm_transform(out_dtype):
+    # Create sample tabular data with more columns but fewer rows
+    np.random.seed(42)
+    sample_data = {
+        'feature1': np.random.randn(20),
+        'feature2': np.random.randn(20),
+        'feature3': np.random.randint(0, 5, 20),
+        'feature4': np.random.uniform(0, 1, 20),
+        'feature5': np.random.exponential(2, 20),
+        'feature6': np.random.randint(10, 100, 20),
+        'feature7': np.random.normal(5, 2, 20),
+        'feature8': np.random.beta(2, 3, 20),
+        'feature9': np.random.poisson(3, 20),
+        'feature10': np.random.gamma(2, 2, 20)
+    }
+    
+    # Create TabularFMTransform instance
+    transform = TabularFMTransform("test_col", "test_feat", 
+                                   out_dtype=out_dtype, target_col='feature3')
+    
+    # Test the transform
+    result = transform(sample_data)
+    
+    # Verify the result structure
+    assert "test_feat" in result
+    assert isinstance(result["test_feat"], np.ndarray)
+    
+    # Check output dtype
+    if out_dtype is not None:
+        assert result["test_feat"].dtype == out_dtype
+    else:
+        assert result["test_feat"].dtype == np.float32
+    
+    # Verify feature dimension is set
+    assert hasattr(transform, 'feat_dim')
+    assert isinstance(transform.feat_dim, tuple)
+
 
 @pytest.mark.parametrize("id_dtype", [str, np.int64])
 def test_hard_edge_dst_negative_transform(id_dtype):
@@ -1131,9 +1203,11 @@ def test_hard_edge_dst_negative_transform(id_dtype):
     assert hard_neg_trasnform._max_dim == 20
 
     neg0 = hard_neg_trasnform(input_id_feats0)
+    assert hard_neg_trasnform.feat_dim == (hard_neg_trasnform._max_dim,)
     assert_equal(neg0["hard_neg"][:,:10], 99-input_feats0)
     assert_equal(neg0["hard_neg"][:,10:], np.full((20, 10), -1, dtype=np.int64))
     neg1 = hard_neg_trasnform(input_id_feats1)
+    assert hard_neg_trasnform.feat_dim == (hard_neg_trasnform._max_dim,)
     assert_equal(neg1["hard_neg"], 99-input_feats1)
 
     hard_neg_trasnform = HardEdgeDstNegativeTransform("hard_neg", "hard_neg", separator=",")
@@ -1158,11 +1232,13 @@ def test_hard_edge_dst_negative_transform(id_dtype):
     assert hard_neg_trasnform._max_dim == 20
 
     neg0 = hard_neg_trasnform(input_id_feats0)
+    assert hard_neg_trasnform.feat_dim == (hard_neg_trasnform._max_dim,)
     assert_equal(neg0["hard_neg"][:20,:10], 99-input_feats0)
     assert_equal(neg0["hard_neg"][:20,10:], np.full((20, 10), -1, dtype=np.int64))
     assert_equal(neg0["hard_neg"][20][:15], np.array([(99-i) for i in range(15)]))
     assert_equal(neg0["hard_neg"][20][15:], np.full((5,), -1, dtype=np.int64))
     neg1 = hard_neg_trasnform(input_id_feats1)
+    assert hard_neg_trasnform.feat_dim == (hard_neg_trasnform._max_dim,)
     assert_equal(neg1["hard_neg"][:20], 99-input_feats1)
     assert_equal(neg1["hard_neg"][20][:15], np.array([(99-i) for i in range(15)]))
     assert_equal(neg1["hard_neg"][20][15:], np.full((5,), -1, dtype=np.int64))
@@ -1182,6 +1258,7 @@ def test_hard_edge_dst_negative_transform(id_dtype):
     assert hard_neg_trasnform._max_dim == 10
 
     neg = hard_neg_trasnform(input_id_feats)
+    assert hard_neg_trasnform.feat_dim == (hard_neg_trasnform._max_dim,)
     assert_equal(neg["hard_neg"], 99-input_feats)
 
     hard_neg_trasnform = HardEdgeDstNegativeTransform("hard_neg", "hard_neg", separator=",")
@@ -1219,6 +1296,7 @@ def test_hard_edge_dst_negative_transform(id_dtype):
     assert hard_neg_trasnform._max_dim == 10
 
     neg = hard_neg_trasnform(input_id_feats)
+    assert hard_neg_trasnform.feat_dim == (hard_neg_trasnform._max_dim,)
     ground_truth = 99-input_feats
     ground_truth[0][-1] = -1
     ground_truth[1][-1] = -1
@@ -1327,13 +1405,14 @@ def test_standard_transform(input_dtype):
     summation = np.sum(feats0, keepdims=True)
     transform._summation = summation.reshape((-1,))
     out = transform(feats0)["test"]
+    assert transform.feat_dim == (1,)
     assert_almost_equal(out, feats0/summation)
 
     # given sum
     transform = NumericalStandardTransform("test", "test", 20.2)
     out = transform(feats0)["test"]
+    assert transform.feat_dim == (1,)
     assert_almost_equal(out, feats0/20.2)
-
 
     # there are multiple columns of values
     feats0 = np.random.randn(100,3).astype(input_dtype)
@@ -1346,38 +1425,110 @@ def test_standard_transform(input_dtype):
     info = [summation, summation, summation]
     transform.update_info(info)
     out = transform(feats0)["test"]
+    assert transform.feat_dim == (3,)
     assert_almost_equal(out, feats0/summation/3)
 
+
+def test_hf_tokenizer(bert_model="bert-base-uncased"):
+    max_seq_length = 16
+    transform = Tokenizer("test", "test", bert_model, max_seq_length=max_seq_length)
+    input_texts = "A Graph neural network (GNN) is a class of artificial neural networks for processing data that can be represented as graphs."
+    tokenizer_result = transform(input_texts)
+    assert transform.feat_dim == (768,)
+
+    # Expected token
+    tokens = []
+    att_mask_list = []
+    token_type_ids = []
+    for text in input_texts:
+        tokenizer = AutoTokenizer.from_pretrained(bert_model)
+        t = tokenizer(text, max_length=max_seq_length,
+                        truncation=True, padding='max_length', return_tensors='pt')
+        tokens.append(t['input_ids'])
+        att_mask_list.append(t['attention_mask'].to(th.int8))
+        token_type_ids.append(t.get('token_type_ids', th.zeros_like(t['input_ids'])).to(th.int8))
+    tokens = th.cat(tokens, dim=0).numpy()
+    att_mask_list = th.cat(att_mask_list, dim=0).numpy()
+    token_type_ids = th.cat(token_type_ids, dim=0).numpy()
+    assert_equal(tokenizer_result["input_ids"], tokens)
+    assert_equal(tokenizer_result["attention_mask"], att_mask_list)
+    assert_equal(tokenizer_result["token_type_ids"], token_type_ids)
+
+
+def test_hf_embedding(bert_model="bert-base-uncased"):
+    max_seq_length = 16
+    input_texts = "A Graph neural network (GNN) is a class of artificial neural networks for processing data that can be represented as graphs."
+    transform = Text2BERT("test", "test",
+              Tokenizer("test", "test", bert_model, max_seq_length),
+              bert_model)
+    hf_emb = transform(input_texts)['test']
+    assert transform.feat_dim == (768,)
+
+    # Tokenize the original text data for validation
+    tokenizer = Tokenizer("test", "test", bert_model, max_seq_length)
+    config = AutoConfig.from_pretrained(bert_model)
+    lm_model = AutoModel.from_pretrained(bert_model, config)
+    lm_model.eval()
+    lm_model = lm_model.to("cpu")
+
+    outputs = tokenizer(input_texts)
+    tokens_list = [th.tensor(outputs['input_ids'])]
+    att_masks_list = [th.tensor(outputs['attention_mask'])]
+    token_types_list = [th.tensor(outputs['token_type_ids'])]
+    with th.no_grad():
+        out_embs = []
+        for tokens, att_masks, token_types in zip(tokens_list, att_masks_list,
+                                                  token_types_list):
+            outputs = lm_model(tokens,
+                                attention_mask=att_masks.long(),
+                                token_type_ids=token_types.long())
+            out_embs.append(outputs.pooler_output.cpu().numpy())
+    if len(out_embs) > 1:
+        feats = np.concatenate(out_embs)
+    else:
+        feats = out_embs[0]
+
+    expected_output = feats
+    for idx, _ in enumerate(hf_emb):
+        np.testing.assert_almost_equal(
+            hf_emb[idx], expected_output[idx], decimal=3, err_msg=f"Row {idx} is not equal"
+        )
+        
+
+def test_update_ops():
+    """ test the update operation function
+    """
+    np.random.seed(0)
+    feats0 = np.random.randn(100)
+    feats0 = feats0 + 1
+    feats1 = np.random.randn(100)
+    feats1 = feats1 + 1
+    feats2 = np.random.randn(100)
+    feats2 = feats2 + 1
+    
+    # only feats0 and feats2 are in the input feature dict
+    input_feats = {
+        'feat0': feats0,
+        'feat2': feats2
+    }
+    # all three features have transforms in construction json
+    ops = [
+        NumericalStandardTransform("feat0", "feat0"),
+        GlobalProcessFeatTransform("feat1", "feat1", np.float32),
+        NumericalMinMaxTransform("feat2", "feat2")
+    ]
+
+    # run update_ops
+    new_feat_ops, two_phase_feat_ops, after_merge_feat_ops, hard_edge_neg_ops = \
+        update_ops(ops, input_feats)
+    
+    # new ops list should only have two ops
+    assert len(new_feat_ops) == 2
+    assert len(two_phase_feat_ops) == 2
+    assert len(after_merge_feat_ops) == 0
+    assert len(hard_edge_neg_ops) == 0
+    # new ops list should only have feat0 and feat2
+    assert all([op.feat_name in ['feat0', 'feat2'] for op in new_feat_ops])
+
 if __name__ == '__main__':
-    test_standard_pre_process(np.float32)
-    test_standard_transform(np.float32)
-    test_hard_edge_dst_negative_transform(str)
-    test_hard_edge_dst_negative_transform(np.int64)
-
-    test_categorize_transform()
-    test_get_output_dtype()
-    test_fp_transform(np.cfloat)
-    test_fp_transform(np.float32)
-    test_fp_min_max_bound(np.cfloat)
-    test_fp_min_max_bound(np.float32)
-    test_fp_min_max_bound(np.float16)
-    test_fp_min_max_transform(np.cfloat, None)
-    test_fp_min_max_transform(np.cfloat, np.float16)
-    test_fp_min_max_transform(np.float32, None)
-    test_fp_min_max_transform(np.float32, np.float16)
-    test_noop_transform(None)
-    test_noop_transform(np.float16)
-    test_noop_transform(np.float64)
-    test_noop_truncate()
-    test_bucket_transform(None)
-    test_bucket_transform(np.float16)
-
-    test_rank_gauss_transform(np.cfloat, None)
-    test_rank_gauss_transform(np.cfloat, np.float16)
-    test_rank_gauss_transform(np.float32, None)
-    test_rank_gauss_transform(np.float32, np.float16)
-
-    test_check_label_stats_type()
-    test_collect_label_stats()
-    test_custom_node_label_processor()
-    test_classification_processor()
+    test_update_ops()
