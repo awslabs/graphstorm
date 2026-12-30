@@ -28,7 +28,7 @@ To run GSPartition job, you can install the dependencies as following:
     pip install graphstorm
     pip install pydantic
     pip install torch==2.1.0 --index-url https://download.pytorch.org/whl/cpu
-    pip install dgl==1.1.3 -f https://data.dgl.ai/wheels-internal/repo.html
+    pip install dgl==1.1.3
     git clone https://github.com/awslabs/graphstorm.git
     cd graphstorm
     git clone --branch v1.1.3 https://github.com/dmlc/dgl.git

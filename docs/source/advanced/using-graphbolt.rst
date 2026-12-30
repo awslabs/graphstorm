@@ -18,10 +18,8 @@ with PyTorch 2.3 for better compatibility with GraphStorm. To install it you can
 
 .. code-block:: bash
 
-    pip install dgl==2.3.0 -f https://data.dgl.ai/wheels/torch-2.3/repo.html
+    pip install dgl
 
-where you can replace ``torch-2.3`` with the version of PyTorch you have installed.
-For more details on DGL installation see the `DGL docs <https://www.dgl.ai/pages/start.html>`_.
 
 If using one of the `GraphStorm images <https://github.com/awslabs/graphstorm/blob/main/docker/local/Dockerfile.local>`_
 for version ``v0.4``, you should already have the environment set up correctly.
