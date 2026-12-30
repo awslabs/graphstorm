@@ -39,19 +39,18 @@ For Nvidia GPU environment you can install PyTorch and DGL using:
 
     # for CUDA 11
     pip install torch==2.3.0 --index-url https://download.pytorch.org/whl/cu118
-    pip install dgl==2.3.0+cu118 -f https://data.dgl.ai/wheels/torch-2.3/cu118/repo.html
+    pip install dgl
 
     # for CUDA 12
     pip install torch==2.3.0 --index-url https://download.pytorch.org/whl/cu121
-    pip install dgl==2.3.0+cu121 -f https://data.dgl.ai/wheels/torch-2.3/cu121/repo.html
+    pip install dgl
 
 And for CPU environment use:
 
 .. code-block:: bash
 
     pip install torch==2.3.0 --index-url https://download.pytorch.org/whl/cpu
-    pip install dgl==2.3.0 -f https://data.dgl.ai/wheels/torch-2.3/repo.html
-
+    pip install dgl
 
 Install GraphStorm
 ...................

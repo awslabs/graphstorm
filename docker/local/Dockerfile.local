@@ -44,7 +44,7 @@ RUN pip install \
     tensorboard==2.18.0 \
     && rm -rf /root/.cache
 
-ARG DGL_VERSION=2.3.0
+ARG DGL_VERSION=2.2.1
 ARG DGL_CUDA_VERSION=121
 ARG OGB_VERSION=1.3.6
 ARG TORCH_VERSION=2.3.0
@@ -68,7 +68,7 @@ RUN pip install \
 
 RUN TORCH_MAJOR_MINOR=$(echo $TORCH_VERSION | cut -c1-3) && \
     pip install \
-    dgl==${DGL_VERSION} -f https://data.dgl.ai/wheels/torch-${TORCH_MAJOR_MINOR}/repo.html \
+    dgl \
     ogb==${OGB_VERSION} \
     torchdata==0.9.0 \
     transformers==${TRANSFORMERS_VERSION} \
@@ -79,8 +79,7 @@ FROM base as base-gpu
 # Install torch, DGL, and GSF deps that require torch
 RUN TORCH_MAJOR_MINOR=$(echo $TORCH_VERSION | cut -c1-3) && \
     pip install \
-    dgl==${DGL_VERSION}+cu${DGL_CUDA_VERSION} \
-    -f https://data.dgl.ai/wheels/torch-${TORCH_MAJOR_MINOR}/cu${DGL_CUDA_VERSION}/repo.html \
+    dgl \
     ogb==${OGB_VERSION} \
     torch==${TORCH_VERSION} \
     torchdata==0.9.0 \
