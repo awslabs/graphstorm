@@ -728,22 +728,22 @@ def compute_precision_recall_fscore(y_preds, y_targets, beta=2.):
         assert len(y_true.shape) == 1, 'The provided labels should be 1D' + \
                                        ' for single-label classification.'
         if y_pred.max() == 1 and y_true.max() == 1:     # 1-D binary tensor, using binary
-            precision, recall, fscore, _ = precision_recall_fscore_support(y_pred=y_true,
-                                                                           y_true=y_pred,
+            precision, recall, fscore, _ = precision_recall_fscore_support(y_true=y_true,
+                                                                           y_pred=y_pred,
                                                                            beta=beta,
                                                                            average='binary'
                                                                            )
         else:
-            precision, recall, fscore, _ = precision_recall_fscore_support(y_pred=y_true,
-                                                                           y_true=y_pred,
+            precision, recall, fscore, _ = precision_recall_fscore_support(y_true=y_true,
+                                                                           y_pred=y_pred,
                                                                            beta=beta,
                                                                            average='macro'
                                                                            )
     elif len(y_pred.shape) == 2:   # 2-D tensor for multi-label classification, returning per class
         assert len(y_true.shape) == 2, 'The provided labels should be 2D for multi-label ' + \
                                        f'classification, but got label shape: {y_true.shape}'
-        precision, recall, fscore, _ = precision_recall_fscore_support(y_pred=y_true,
-                                                                   y_true=y_pred,
+        precision, recall, fscore, _ = precision_recall_fscore_support(y_true=y_true,
+                                                                   y_pred=y_pred,
                                                                    beta=beta)
     else:
         raise NotImplementedError(f'Not support >2D predictions, but got shape: {y_pred.shape}')
