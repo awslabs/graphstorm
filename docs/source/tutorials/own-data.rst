@@ -27,9 +27,14 @@ In general, the graph construction tool needs three sets of files as inputs. The
 * A set of raw node data files (**optional**). Each type of nodes must have at least one file associated. If the file is too big, users can split this one file into multiple files that have the same columns and different rows.
 * A set of raw edge data files (**required**). Each type of edges must have at least  one file associated. If the file is too big, users can split this one file into multiple files that have the same columns and different rows.
 
-This tutorial uses the `ACM publication graph <https://data.dgl.ai/dataset/ACM.mat>`_ as a demonstration to show how to prepare users' own graph data, and what these files and their contents are like.
+This tutorial uses the ACM publication graph as a demonstration to show how to prepare users' own graph data, and what these files and their contents are like.
 
 .. note:: The following commands assume users have installed GraphStorm.
+
+.. note:: GraphStorm no longer downloads the ACM data automatically, because its original host,
+    the DGL data server, is no longer available. Users need to obtain the ``ACM.mat`` file on their own,
+    and either save it as ``/tmp/ACM.mat`` (the default path), or set its local path with the
+    ``--download-path`` argument of ``examples/acm_data.py``.
 
 First run the below commands to clone GraphStorm source code from GitHub, and go to the root path of GraphStorm source code.
 

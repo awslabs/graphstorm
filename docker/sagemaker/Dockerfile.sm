@@ -2,20 +2,24 @@
 # Note: Distributed graph partition will use another docker image which will come soon.
 
 ARG DEVICE=gpu
-ARG DGL_VERSION=2.3.0
+ARG DGL_VERSION=2.2.1
 ARG SOURCE
 
 FROM ${SOURCE:-763104351884.dkr.ecr.us-east-1.amazonaws.com/pytorch-training:2.3.0-gpu-py311-cu121-ubuntu20.04-sagemaker} as branch-gpu
 ENV dev_type=GPU
 ARG DGL_VERSION
-# Install DGL GPU version
-RUN pip3 install dgl && rm -rf /root/.cache
+# NOTE: DGL's official wheel index is no longer available. PyPI only provides DGL 2.2.1 wheels for
+# Windows, so this DGL installation step fails on Linux. Users need to obtain a DGL build that
+# matches this image's Python, PyTorch, and CUDA versions on their own, and update this step.
+RUN pip3 install dgl==${DGL_VERSION} && rm -rf /root/.cache
 
 FROM ${SOURCE:-763104351884.dkr.ecr.us-east-1.amazonaws.com/pytorch-training:2.3.0-cpu-py311-ubuntu20.04-sagemaker} as branch-cpu
 ENV dev_type=CPU
 ARG DGL_VERSION
-# Install DGL CPU version
-RUN pip3 install dgl && rm -rf /root/.cache
+# NOTE: DGL's official wheel index is no longer available. PyPI only provides DGL 2.2.1 wheels for
+# Windows, so this DGL installation step fails on Linux. Users need to obtain a DGL build that
+# matches this image's Python, PyTorch, and CUDA versions on their own, and update this step.
+RUN pip3 install dgl==${DGL_VERSION} && rm -rf /root/.cache
 
 FROM branch-${DEVICE} AS final
 

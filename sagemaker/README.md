@@ -39,6 +39,7 @@ GS_HOME=~/graphstorm/
 cd $GS_HOME/examples
 python3 acm_data.py --output-path acm_raw
 ```
+> **Note:** GraphStorm no longer downloads the ACM data automatically, because its original host, the DGL data server, is no longer available. Obtain the `ACM.mat` file on your own, and either save it as `/tmp/ACM.mat` (the default path), or set its local path with the `--download-path` argument of `acm_data.py`.
 The raw graph input data will be stored at ~/graphstorm/examples/acm_raw. The input configuration JSON is also generated and stored in the same path at  ~/graphstorm/examples/acm_raw/config.json.
 
 #### Launch graph processing task
