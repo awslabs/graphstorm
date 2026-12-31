@@ -677,9 +677,9 @@ def test_compute_precision_recall_fscore():
     targets = th.concat([th.zeros(50), th.ones(50)]).int()
     precision, recall, fscore = compute_precision_recall_fscore(preds, targets)
 
-    assert precision == 0.2
-    assert recall == 0.5
-    expected_fscore = 0.3846
+    assert precision == 0.5
+    assert recall == 0.2
+    expected_fscore = 5 * 10 / (4 * 50 + 20)  # TP=10, 50 actual and 20 predicted positives
     assert_almost_equal(
         fscore,
         expected_fscore,
@@ -694,14 +694,12 @@ def test_compute_precision_recall_fscore():
     targets = th.concat([th.zeros(25), th.ones(25), th.ones(25)+1, th.ones(25)+2]).int()
     precision, recall, fscore = compute_precision_recall_fscore(preds, targets)
 
-    assert precision == 0.8
-    expected_recall = 0.8428
-    assert_almost_equal(
-        recall,
-        expected_recall,
-        decimal=4
-    )
-    expected_fscore = 0.8277
+    # Each class has 20 true positives and 25 actual positives.
+    predicted_counts = [35, 25, 20, 20]
+    expected_precision = sum(20 / n for n in predicted_counts) / 4
+    assert_almost_equal(precision, expected_precision, decimal=4)
+    assert recall == 0.8
+    expected_fscore = sum(5 * 20 / (4 * 25 + n) for n in predicted_counts) / 4
     assert_almost_equal(
         fscore,
         expected_fscore,
@@ -719,19 +717,19 @@ def test_compute_precision_recall_fscore():
                          th.tensor([0, 0, 0, 1]).repeat(25)], dim=0).reshape(100, 4)
     precision, recall, fscore = compute_precision_recall_fscore(preds, targets)
     
-    expected_precisions = [1, 1, 1, 1]
+    expected_precisions = [0.5] * 4
     assert_almost_equal(
         precision,
         expected_precisions,
         decimal=4
     )
-    expected_recalls = [0.5, 0.5, 0.5, 0.5]
+    expected_recalls = [1] * 4
     assert_almost_equal(
         recall,
         expected_recalls,
         decimal=4
     )
-    expected_fscores = [0.5555, 0.5555, 0.5555, 0.5555]
+    expected_fscores = [5 / 6] * 4
     assert_almost_equal(
         fscore,
         expected_fscores,
@@ -748,7 +746,7 @@ def test_compute_precision():
     targets = th.concat([th.zeros(50), th.ones(50)]).int()
     precision = compute_precision(preds, targets)
 
-    assert precision == 0.2
+    assert precision == 0.5
 
 def test_compute_recall():
     """ Test get recall results.
@@ -760,7 +758,7 @@ def test_compute_recall():
     targets = th.concat([th.zeros(50), th.ones(50)]).int()
     recall = compute_recall(preds, targets)
 
-    assert recall == 0.5
+    assert recall == 0.2
 
 @pytest.mark.parametrize("beta", [0.5, 1, 2, 10])
 def test_compute_fscore(beta):
@@ -773,8 +771,8 @@ def test_compute_fscore(beta):
     targets = th.concat([th.zeros(50), th.ones(50)]).int()
     fscore = compute_fscore(preds, targets, beta)
 
-    precision = 0.2
-    recall = 0.5
+    precision = 0.5
+    recall = 0.2
     expected_fscore = (1 + beta**2) * precision * recall / (beta**2 * precision + recall)
 
     assert_almost_equal(fscore, expected_fscore, decimal=4)
