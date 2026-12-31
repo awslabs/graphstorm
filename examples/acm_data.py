@@ -21,7 +21,6 @@
 
 import argparse
 import scipy.io
-import urllib.request
 import os
 import json
 import pickle
@@ -291,14 +290,16 @@ def create_acm_dgl_graph(dowload_path='/tmp/ACM.mat',
                          dataset_name=None,
                          is_split=False,
                          output_path=None):
-    """Create ACM graph data from URL downloading.
+    """Create ACM graph data from a local copy of the ACM.mat file.
     1. Assign paper nodes with a random 256D feature;
     2. No edge features
     
     Parameters
     ----------
     download_path: str
-        The file path to save download ACM data
+        The local file path of the ACM.mat file. GraphStorm no longer downloads this file
+        automatically because its original host, the DGL data server, is no longer available.
+        Users need to obtain ACM.mat on their own and provide its local path.
     dataset_name: str
         The graph name.
     is_split: boolean
@@ -322,9 +323,12 @@ def create_acm_dgl_graph(dowload_path='/tmp/ACM.mat',
             For "author" nodes, the text is author's full name;
             For "subject" nodes, the text is the ACM's subject code, e.g., "A.0".
     """
-    if not os.path.exists(dowload_path):
-        data_url = 'https://data.dgl.ai/dataset/ACM.mat'
-        urllib.request.urlretrieve(data_url, dowload_path)
+    if not os.path.isfile(dowload_path):
+        raise FileNotFoundError(
+            f"Cannot find the ACM.mat file at {dowload_path}. GraphStorm no longer downloads "
+            "ACM.mat automatically because its original host, the DGL data server, is no longer "
+            "available. Please obtain ACM.mat on your own, and set its local path with the "
+            "--download-path argument.")
 
     data = scipy.io.loadmat(dowload_path)
     graph_acm = dgl.heterograph({
@@ -418,7 +422,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser("Prepare ACM data for using GraphStorm")
     
     parser.add_argument('--download-path', type=str, default='/tmp/ACM.mat',
-                        help="The path of folder to store downloaded ACM raw data")
+                        help="The local file path of the ACM.mat file. GraphStorm no longer \
+                              downloads ACM.mat because the DGL data server is no longer available. \
+                              Users need to obtain ACM.mat on their own. \
+                              Default: \'/tmp/ACM.mat\'.")
     parser.add_argument('--dataset-name', type=str, default='acm',
                         help="The given name of the graph. Default: \'acm\'.")
     parser.add_argument('--output-type', type=str, choices=['dgl', 'raw', 'raw_w_text'], default='raw',

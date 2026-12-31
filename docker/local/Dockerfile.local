@@ -44,6 +44,9 @@ RUN pip install \
     tensorboard==2.18.0 \
     && rm -rf /root/.cache
 
+# NOTE: DGL's official wheel index is no longer available. PyPI only provides DGL 2.2.1 wheels for
+# Windows, so this DGL installation step fails on Linux. Users need to obtain a DGL build that
+# matches this image's Python, PyTorch, and CUDA versions on their own, and update this step.
 ARG DGL_VERSION=2.2.1
 ARG DGL_CUDA_VERSION=121
 ARG OGB_VERSION=1.3.6
@@ -68,7 +71,7 @@ RUN pip install \
 
 RUN TORCH_MAJOR_MINOR=$(echo $TORCH_VERSION | cut -c1-3) && \
     pip install \
-    dgl \
+    dgl==${DGL_VERSION} \
     ogb==${OGB_VERSION} \
     torchdata==0.9.0 \
     transformers==${TRANSFORMERS_VERSION} \
@@ -79,7 +82,7 @@ FROM base as base-gpu
 # Install torch, DGL, and GSF deps that require torch
 RUN TORCH_MAJOR_MINOR=$(echo $TORCH_VERSION | cut -c1-3) && \
     pip install \
-    dgl \
+    dgl==${DGL_VERSION} \
     ogb==${OGB_VERSION} \
     torch==${TORCH_VERSION} \
     torchdata==0.9.0 \

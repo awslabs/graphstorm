@@ -57,6 +57,9 @@ Then run the command to create the ACM data with the required ``raw_w_text`` for
     
     python examples/acm_data.py --output-path /tmp/acm_raw --output-type raw_w_text
 
+.. note:: ``examples/acm_data.py`` reads a local copy of the ``ACM.mat`` file, which users need to obtain
+    on their own. See :ref:`use-own-data` for details.
+
 Once successful, the command will create a set of folders and files under the ``/tmp/acm_raw/`` folder. Format and contents of these files are similar to the :ref:`outputs<acm-raw-data-output>` in the :ref:`Use Your Own Data<use-own-data>` tutorial except that there is one new column, called "text", in node data files that contains text data as demonstrated in the figure below. For each ``paper`` node, the text data is the paper's title and abstract; for each ``author`` node, the text data is the author's full name; and for each ``subject``, the text data is the subject's ACM category code.
 
 .. figure:: ../../../tutorial/ACM_w_text.png

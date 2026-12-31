@@ -31,6 +31,9 @@ provide their own model implementations and use GraphStorm training pipeline to 
 ### Installation
 
 GraphStorm is compatible with Python 3.8+. It requires PyTorch 1.13+, DGL 1.0+ and transformers 4.3.0+.
+
+> **Note on DGL:** DGL's official wheel index, which hosted DGL's Linux builds, all GPU (CUDA) builds, and all DGL versions after 2.2.1, is no longer available. GraphStorm now only references DGL 2.2.1 from PyPI. However, PyPI only provides DGL 2.2.1 wheels for Windows, so `pip install dgl==2.2.1` fails on Linux and macOS, including in GraphStorm's Docker images. GraphStorm has not been validated with DGL 2.2.1. Users need to obtain a DGL build that matches their OS, Python, PyTorch, and CUDA versions on their own, and use it at their own risk.
+
 For a full quick-start example see the [GraphStorm documentation](https://graphstorm.readthedocs.io/en/latest/#getting-started).
 
 You can install and use GraphStorm locally using pip:
@@ -38,11 +41,11 @@ You can install and use GraphStorm locally using pip:
 ```bash
 # If running on CPU use
 pip install torch==2.3.0 --index-url https://download.pytorch.org/whl/cpu
-pip install dgl
+pip install dgl==2.2.1
 
-# Or, to run on GPU use
+# Or, to run on GPU use (PyPI does not provide DGL 2.2.1 for Linux or GPU, see the note above)
 pip install torch==2.3.0 --index-url https://download.pytorch.org/whl/cu121
-pip install dgl
+pip install dgl==2.2.1
 pip install graphstorm
 ```
 

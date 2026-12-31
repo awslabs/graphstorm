@@ -30,27 +30,38 @@ Install Dependencies
 .....................
 
 GraphStorm requires ``PyTorch>=1.13.0`` and ``DGL>=1.1.3``.
-We recommend using PyTorch v2.3.0 and DGL v2.3.0 for best compatibility.
+We recommend using PyTorch v2.3.0. The only DGL version that GraphStorm references is DGL v2.2.1 from PyPI.
+
+.. warning::
+
+    DGL's official wheel index, which hosted DGL's Linux builds, all GPU (CUDA) builds, and all DGL
+    versions after 2.2.1, is no longer available. GraphStorm now only references DGL 2.2.1 from
+    PyPI. However, PyPI only provides DGL 2.2.1 wheels for Windows, so ``pip install dgl==2.2.1``
+    fails on Linux and macOS, including in GraphStorm's Docker images. GraphStorm has not been
+    validated with DGL 2.2.1. Users need to obtain a DGL build that matches their OS, Python,
+    PyTorch, and CUDA versions on their own, and use it at their own risk.
+
 For users who have to use older DGL versions, please refer to `install GraphStorm with DGL 1.1.3 <https://graphstorm.readthedocs.io/en/v0.4/install/env-setup.html#install-graphstorm>`_.
 
-For Nvidia GPU environment you can install PyTorch and DGL using:
+For Nvidia GPU environment you can install PyTorch and DGL using the commands below. Note that PyPI does not
+provide DGL 2.2.1 for Linux or GPU, see the warning above.
 
 .. code-block:: bash
 
     # for CUDA 11
     pip install torch==2.3.0 --index-url https://download.pytorch.org/whl/cu118
-    pip install dgl
+    pip install dgl==2.2.1
 
     # for CUDA 12
     pip install torch==2.3.0 --index-url https://download.pytorch.org/whl/cu121
-    pip install dgl
+    pip install dgl==2.2.1
 
 And for CPU environment use:
 
 .. code-block:: bash
 
     pip install torch==2.3.0 --index-url https://download.pytorch.org/whl/cpu
-    pip install dgl
+    pip install dgl==2.2.1
 
 Install GraphStorm
 ...................

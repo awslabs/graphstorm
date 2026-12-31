@@ -13,12 +13,21 @@ In this guide we'll give an example of how to prepare your data for use with Gra
 Pre-requisites
 --------------
 
-To use GraphBolt you need to have a ``dgl >= 2.1.0`` installed. We recommend using DGL 2.3.0
-with PyTorch 2.3 for better compatibility with GraphStorm. To install it you can use:
+To use GraphBolt you need to have a ``dgl >= 2.1.0`` installed. The only DGL version that GraphStorm
+references is DGL 2.2.1 from PyPI. To install it you can use:
 
 .. code-block:: bash
 
-    pip install dgl
+    pip install dgl==2.2.1
+
+.. warning::
+
+    DGL's official wheel index, which hosted DGL's Linux builds, all GPU (CUDA) builds, and all DGL
+    versions after 2.2.1, is no longer available. GraphStorm now only references DGL 2.2.1 from
+    PyPI. However, PyPI only provides DGL 2.2.1 wheels for Windows, so ``pip install dgl==2.2.1``
+    fails on Linux and macOS, including in GraphStorm's Docker images. GraphStorm has not been
+    validated with DGL 2.2.1. Users need to obtain a DGL build that matches their OS, Python,
+    PyTorch, and CUDA versions on their own, and use it at their own risk.
 
 
 If using one of the `GraphStorm images <https://github.com/awslabs/graphstorm/blob/main/docker/local/Dockerfile.local>`_
@@ -59,6 +68,9 @@ root of the GraphStorm repository we can run:
 .. code-block:: bash
 
     python ./examples/acm_data.py --output-path /tmp/acm_raw
+
+.. note:: ``examples/acm_data.py`` reads a local copy of the ``ACM.mat`` file, which users need to obtain
+    on their own. See :ref:`use-own-data` for details.
 
 As explained in the tutorial, this will create a set of "raw" data files which we
 can use as input to GConstuct to create a partitioned graph.

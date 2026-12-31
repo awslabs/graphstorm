@@ -31,6 +31,7 @@ In order to plus users' own GNN models into the GraphStorm Framework, users need
 ```bash
 python3 /graphstorm/examples/acm_data.py --output-path /data --output-type dgl
 ```
+> **Note:** GraphStorm no longer downloads the ACM data automatically, because its original host, the DGL data server, is no longer available. Obtain the `ACM.mat` file on your own, and either save it as `/tmp/ACM.mat` (the default path), or set its local path with the `--download-path` argument of `acm_data.py`.
 
 **Step 2: Partition the ACM graph into distributed format**
 ```bash
